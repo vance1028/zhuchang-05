@@ -1,7 +1,12 @@
 // Package store keeps the farm's books in memory behind one read write lock.
 //
-// The lock rule the whole package follows: an exported method takes the lock it needs
-// and then does its work through the unexported helpers.
+// The lock rule the whole package follows: an exported method takes the lock it
+// needs and then does its work through the unexported helpers, which assume the
+// lock is already held. A read lock is never upgraded to a write lock along the way,
+// because Go's read write lock cannot do that: a writer waits for every reader to
+// let go, so a goroutine that holds the read lock and then asks for the write lock
+// is waiting for itself and the call never comes back. Whenever a method has to read
+// and then write, it takes the write lock at the top.
 package store
 
 import (
@@ -533,9 +538,12 @@ func (s *Store) roomInPen(penID string) (int, error) {
 }
 
 // MoveSow moves a sow into another pen.
+//
+// The move reads the pens and then writes the sow, so it takes the write lock at
+// the top and works through the unexported helpers from there.
 func (s *Store) MoveSow(sowID, penID string) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	one, ok := s.sows[sowID]
 	if !ok {
@@ -555,7 +563,7 @@ func (s *Store) MoveSow(sowID, penID string) error {
 		return errs.New(errs.CodeFull, "pen %s has no room left", penID)
 	}
 	one.PenID = penID
-	return s.PutSow(one)
+	return s.putSow(one)
 }
 
 // MoveBatch moves a batch into another pen.
